@@ -1,76 +1,71 @@
 # dsh-auto-i18n
 
-Translates Chinese interface text from installed DeepSeek Harness plugins into English while you use the web UI.
-
-Most third-party DSH plugins ship Chinese labels, menus, and settings without an English locale. This plugin translates the rendered text in place, so it works with hardcoded strings too, not only with plugins that provide locale files.
+Translates foreign interface text in DeepSeek Harness into English in the web UI. Plugin rows, plugin descriptions, Markdown detail documents, labels, menus, tooltips, and same origin iframe pages are covered.
 
 ## Install
 
-Install this directory as a bundle with the Harness plugin manager, either from the Plugins page or with the `plugin_manager` tool (`install_bundle`). The plugin market also accepts a GitHub source: point it at `https://github.com/x01Jin/dsh-auto-i18n`.
+Open Plugins and select Add plugin. The dialog accepts these specs:
 
-The bundle mounts the shipped translation service `@deepseek-ai/dsh-experimental-translator`, so nothing else needs to be installed.
+- GitHub shorthand: `github:x01Jin/dsh-auto-i18n`
+- GitHub URL: `https://github.com/x01Jin/dsh-auto-i18n`, optionally pinned to a commit with `#<40 character sha>`
+- absolute local directory: `C:\Users\Alexander\Documents\dev\dsh-auto-i18n`
 
-## Use
+## Configure
 
-Open Settings, then General, and find the Auto translate switch.
+Open Settings, then Auto translate. The page contains every control for this plugin.
 
-Translation is on by default. The switch turns it off and restores the original text without a reload. The choice is kept in browser localStorage.
+Defaults on a fresh install: Enabled on, Engine Google, Quality Balanced, Gemini model `gemini-3.5-flash-lite`, Batch size 24, Concurrency 4, Debounce 140 ms, Local cache on, Attributes on, Frames on, Translate Markdown on, Protect code on.
 
-## What gets translated
+Engine options:
 
-- Buttons, labels, menu items, setting rows, dialogs, tooltips, placeholders, and card text.
-- Short descriptions in the plugin market and plugin manager.
-- Same-origin iframe documents, which is how several plugins render a full-page UI (for example a memory workspace embedded at `/lingshu`). Frames mounted later and frames nested inside other frames are covered too. Frames inside chat or markdown content are left alone, because they hold user material rather than interface text.
+- Google uses the built in keyless route through the shipped translator service. It needs no account or key.
+- Google plus Gemini adds a quality pass through Google AI Studio. Save a key on the page. The key goes to the DSH credential store and is never echoed back. The model field accepts any Gemini model id, including rolling aliases such as `gemini-flash-lite-latest`.
 
-Skipped on purpose:
+Quality options:
 
-- `pre`, `code`, and `kbd` content, to protect code and commands.
-- Text areas and contenteditable editors.
-- Text inside markdown-rendered content, including chat messages and plugin README bodies. This avoids translating partially streamed output and mangling formatted documents.
-- CodeMirror and Monaco editor content.
+- Fast sends the source to Gemini directly when a key is present.
+- Balanced uses the Google draft and asks Gemini to edit strings of 24 characters or more.
+- Max asks Gemini to review every string and costs the most.
 
-## How it works
+Other controls set batch size, concurrency, debounce, local cache, attributes, frames, Markdown translation, and code protection. Lower concurrency if the translation route returns rate limit errors.
 
-A client half walks the page, collects text nodes and the `placeholder`, `title`, `aria-label`, and `alt` attributes that contain Chinese, batches up to 24 strings, and posts them to a host route. The host translates through Google first and falls back to Bing, keeps a cache at `$DSH_HOME/auto-i18n-cache.json` (default `~/.dsh/auto-i18n-cache.json`), and returns the results. The client keeps a browser-side cache, so the next page load renders translated text without network calls.
+## Behavior
 
-A MutationObserver translates nodes added later, such as panels opened after boot. React re-renders can overwrite a translation; the observer reapplies it from cache.
+The client sends foreign text to a Host route in bounded batches. The Host translates through the DSH translator service, then applies a Gemini review when selected. Markdown prose in plugin detail documents is translated with its surrounding paragraph as context, so short fragments keep their meaning. Code fences, inline code, editors, conversation output, and native menus stay untouched.
 
-The engine also attaches to each same-origin iframe document it finds and observes that document on its own, so a plugin that renders its UI in a frame behaves like any other part of the page. A frame that navigates is picked up again on its `load` event; cross-origin frames are skipped because their documents are unreadable.
+Translations are cached at `$DSH_HOME/auto-i18n-cache-v2.json` and in browser local storage. The switch restores original text when turned off.
 
 ## Privacy
 
-Text selected for translation is sent to Google's or Bing's anonymous translate endpoints through the Harness translator service. No API key or account is used. Results are cached locally; nothing else is stored or sent.
+Selected text is sent to Google's anonymous translate endpoint, and to Gemini only when a key is saved and Gemini is selected. The Gemini key stays in the DSH credential store. No key is used for the Google route.
 
-## Limitations
+## Limits
 
-- Machine translation without surrounding context. Short labels are usually clear; longer sentences can read poorly.
-- One request per unique string on first encounter. A page with many Chinese labels takes a few seconds to settle.
-- If both providers fail, strings stay untranslated for that session.
-- Cross-origin iframes cannot be translated; only same-origin frames are reachable.
-- Translation applies to the web UI only.
+Strings compiled into the app package, canvas text, SVG text, native menus, and cross origin iframes are outside this plugin's reach. React can overwrite a translation during a rerender; the observer reapplies it from cache.
 
 ## Requirements
 
-- DeepSeek Harness 0.2.1-rc.5 or newer, web UI.
-- Node.js 22.19+ or 24+, matching the runtime bundled with Desktop.
-- Network access to the translation endpoints.
+- DeepSeek Harness 0.2.2-rc.5 or newer, web UI
+- Node.js 24.9 or newer
+- Network access to the translation endpoints
 
 ## Files
 
-- `index.js`: host half, translation route, provider calls, disk cache.
-- `client.js`: DOM scan, batching, browser cache, settings row.
-- `cordis.patch.yml`: inserts the translator service row and the plugin row.
+- `index.js`: Host route, Google and Gemini calls, disk cache
+- `client.js`: DOM engine, settings section, browser cache, credential UI
+- `cordis.patch.yml`: translator service row and plugin row
+- `locale/`: bundle title and description
 
 ## Development
 
 Check syntax before installing:
 
-```
+```sh
 node --check index.js
 node --check client.js
 ```
 
-Install the working copy as a bundle and reload the page. Client changes need a page reload; host changes need a plugin reinstall or an app restart.
+Install the directory as a bundle. Client changes need a page reload. Host changes need a reinstall or an app restart.
 
 ## License
 

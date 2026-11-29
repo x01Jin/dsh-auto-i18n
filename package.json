@@ -1,7 +1,7 @@
 {
   "name": "dsh-auto-i18n",
-  "version": "0.1.1",
-  "description": "Translates Chinese interface text from installed DeepSeek Harness plugins into English through Google or Bing, with a persistent local cache.",
+  "version": "0.2.3",
+  "description": "Translates foreign interface text in DeepSeek Harness into English, with an optional Gemini quality pass and a dedicated settings page.",
   "author": "x01Jin",
   "license": "MIT",
   "repository": {
@@ -21,7 +21,7 @@
     "i18n",
     "localization",
     "english",
-    "chinese"
+    "gemini"
   ],
   "type": "module",
   "main": "index.js",
@@ -41,8 +41,7 @@
     "LICENSE"
   ],
   "engines": {
-    "node": "^22.19.0 || >=24.0.0",
-    "dsh": ">=0.2.1-rc.5"
+    "node": ">=24.9.0"
   },
   "dsh": {
     "bundle": {
@@ -54,7 +53,7 @@
     },
     "compatibility": {
       "dshReleases": {
-        "0.2.1-rc.5": "compatible"
+        "0.2.2-rc.5": "compatible"
       }
     }
   }
