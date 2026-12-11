@@ -8,12 +8,15 @@ window.__ModuleLoader__.load({
     const CACHE_KEY = 'dsh-auto-i18n.cache.v2';
     const ENABLED_KEY = 'dsh-auto-i18n.enabled';
     const KEY_REF = 'GEMINI_API_KEY';
-    const ATTRS = ['placeholder', 'title', 'aria-label', 'alt'];
+    const ATTRS = ['placeholder', 'title', 'aria-label', 'aria-description', 'alt', 'label'];
+    // The client platform stays "web": the host loader only accepts that value,
+    // and the Desktop app runs this same client shell in its window.
     const BASE_SKIP = [
-      'script', 'style', 'noscript', 'textarea', 'svg', 'canvas', 'iframe',
+      'script', 'style', 'noscript', 'textarea', 'iframe',
       '[contenteditable=""]', '[contenteditable="true"]',
       '[data-auto-i18n-ui]', '[data-conversation-scroll]',
     ];
+    const CANVAS_SKIP = ['[class*="xterm"]', '[class*="monaco"]'];
     const CODE_SKIP = [
       'code', 'pre', 'kbd', 'samp',
       '[class*="cm-editor"]', '[class*="monaco"]',
@@ -30,6 +33,8 @@ window.__ModuleLoader__.load({
       translateAttributes: true,
       translateFrames: true,
       translateMarkdown: true,
+      translateSvg: true,
+      translateCanvas: false,
       protectCode: true,
     };
     const FOREIGN = /[\u00c0-\u024f\u0370-\ud7ff\uf900-\ufdcf\ufdf0-\uffef]/u;
@@ -70,7 +75,12 @@ window.__ModuleLoader__.load({
     function needsTranslation(text) {
       if (typeof text !== 'string' || text.length === 0) return false;
       if (!FOREIGN.test(text)) return false;
-      return LETTER.test(text);
+      if (!LETTER.test(text)) return false;
+      const trimmed = text.trim();
+      // A bare URL or address shown as text is data, not prose.
+      if (/^\S+@\S+\.\S+$/.test(trimmed)) return false;
+      if (/^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(trimmed)) return false;
+      return true;
     }
 
     function cacheKey(text) {
@@ -100,10 +110,16 @@ window.__ModuleLoader__.load({
       if (cacheTimer) return;
       cacheTimer = setTimeout(() => {
         cacheTimer = null;
-        try {
-          const entries = [...memory.entries()].slice(-6000);
-          localStorage.setItem(CACHE_KEY, JSON.stringify(Object.fromEntries(entries)));
-        } catch {}
+        let entries = [...memory.entries()];
+        // Keep the newest half if storage refuses the full write.
+        while (entries.length > 500) {
+          try {
+            localStorage.setItem(CACHE_KEY, JSON.stringify(Object.fromEntries(entries.slice(-12000))));
+            return;
+          } catch {
+            entries = entries.slice(Math.floor(entries.length / 2));
+          }
+        }
       }, 700);
     }
 
@@ -128,7 +144,10 @@ window.__ModuleLoader__.load({
       if (!data || data.ok !== true || !Array.isArray(data.translations)) {
         throw new Error('translate route returned an invalid payload');
       }
-      return data.translations;
+      const failed = new Set(Array.isArray(data.untranslated)
+        ? data.untranslated.filter((value) => typeof value === 'string')
+        : []);
+      return { translations: data.translations, untranslated: failed };
     }
 
     function createEngine(ctx) {
@@ -136,8 +155,14 @@ window.__ModuleLoader__.load({
       const attrRecords = new Map();
       const pendingTexts = new Set();
       const pendingElements = new Set();
+      const pendingStrings = new Set();
       const skipped = new Set();
+      const attempts = new Map();
+      const retryAt = new Map();
+      const canvasAllowedCache = new WeakMap();
+      const canvasPatches = [];
       let flushTimer = null;
+      let retryTimer = null;
       let active = false;
       let disposed = false;
       let flushing = false;
@@ -150,7 +175,29 @@ window.__ModuleLoader__.load({
         if (!element) return true;
         if (element.closest(skipSelector()) !== null) return true;
         if (!prefs.translateMarkdown && element.closest('[class*="markdown"]') !== null) return true;
+        if (!prefs.translateSvg && element.closest('svg') !== null) return true;
         return false;
+      }
+
+      function captionValue(element) {
+        if (!element || element.localName !== 'input') return null;
+        const type = (element.getAttribute('type') || '').toLowerCase();
+        return type === 'submit' || type === 'button' || type === 'reset' ? element.value : null;
+      }
+
+      function attrValue(element, name) {
+        return name === 'value' ? captionValue(element) : element.getAttribute(name);
+      }
+
+      function attrNames(element) {
+        return captionValue(element) !== null ? ATTRS.concat('value') : ATTRS;
+      }
+
+      function cached(key) {
+        if (!prefs.useCache) return undefined;
+        const hit = memory.get(cacheKey(key));
+        if (hit !== undefined && hit !== key) memory.set(cacheKey(key), hit);
+        return hit;
       }
 
       function queueText(node) {
@@ -160,19 +207,32 @@ window.__ModuleLoader__.load({
         const record = textRecords.get(node);
         if (record !== undefined && value === record.translated) return;
         if (skippedNode(node)) return;
+        // Cached strings reapply in the same mutation turn, before the next
+        // paint, so a rerender cannot flash the source text back.
+        const key = value.trim();
+        const hit = key !== '' ? cached(key) : undefined;
+        if (hit !== undefined && hit !== key) {
+          applyText(node, hit);
+          return;
+        }
         pendingTexts.add(node);
       }
 
       function queueElement(element) {
         if (!active || !prefs.enabled || !prefs.translateAttributes || !element.isConnected) return;
         if (skippedNode(element)) return;
-        for (const name of ATTRS) {
-          const value = element.getAttribute(name);
-          if (value !== null && needsTranslation(value)) {
-            pendingElements.add(element);
-            return;
-          }
+        let pending = false;
+        for (const name of attrNames(element)) {
+          const value = attrValue(element, name);
+          if (value === null || !needsTranslation(value)) continue;
+          const record = attrRecords.get(element)?.[name];
+          if (record !== undefined && value === record.translated) continue;
+          const key = value.trim();
+          const hit = key !== '' ? cached(key) : undefined;
+          if (hit !== undefined && hit !== key) applyAttr(element, name, hit);
+          else pending = true;
         }
+        if (pending) pendingElements.add(element);
       }
 
       function scan(root) {
@@ -180,56 +240,81 @@ window.__ModuleLoader__.load({
           queueText(root);
           return;
         }
-        if (root.nodeType !== 1 && root.nodeType !== 9) return;
-        const doc = root.nodeType === 9 ? root : root.ownerDocument;
+        if (root.nodeType !== 1 && root.nodeType !== 9 && root.nodeType !== 11) return;
+        const doc = root.nodeType === 9 ? root : root.ownerDocument || root.host?.ownerDocument;
         if (!doc) return;
-        if (root.nodeType === 1) queueElement(root);
+        if (root.nodeType === 1) {
+          queueElement(root);
+          attachShadow(root);
+          if (root.matches && root.matches('iframe, frame')) attachFrame(root);
+        }
         const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
         let node = walker.nextNode();
         while (node !== null) {
           if (node.nodeType === 3) queueText(node);
-          else queueElement(node);
+          else {
+            queueElement(node);
+            attachShadow(node);
+            if (node.matches('iframe, frame')) attachFrame(node);
+          }
           node = walker.nextNode();
         }
       }
 
-      function attachDocument(doc) {
-        if (disposed || !active || !prefs.enabled || !doc || attached.has(doc)) return;
-        const root = doc.body || doc.documentElement;
-        if (!root) return;
-        attached.add(doc);
-        const View = doc.defaultView;
+      function attachShadow(element) {
+        let root = null;
+        try { root = element.shadowRoot; } catch { root = null; }
+        if (root) attachTree(root);
+      }
+
+      function attachFrame(frame) {
+        if (!prefs.translateFrames) return;
+        let target = null;
+        try { target = frame.contentDocument; } catch { target = null; }
+        if (target) attachTree(target);
+        if (frames.has(frame)) return;
+        frames.add(frame);
+        frame.addEventListener('load', () => {
+          let next = null;
+          try { next = frame.contentDocument; } catch { next = null; }
+          if (next) attachTree(next);
+        });
+      }
+
+      function attachTree(root) {
+        if (disposed || !active || !prefs.enabled || !root || attached.has(root)) return;
+        attached.add(root);
+        const doc = root.nodeType === 9 ? root : root.ownerDocument || root.host?.ownerDocument;
+        const View = doc?.defaultView;
+        if (doc) patchCanvas(View);
         const Observer = View && View.MutationObserver ? View.MutationObserver : MutationObserver;
         const observer = new Observer(onMutations);
-        observer.observe(root, {
+        const target = root.nodeType === 9 ? doc.documentElement || doc.body : root;
+        if (!target) return;
+        // Always watch attributes: frame src changes need discovery even when
+        // attribute translation itself is off. queueElement gates the rest.
+        observer.observe(target, {
           subtree: true,
           childList: true,
           characterData: true,
-          attributes: prefs.translateAttributes,
-          attributeFilter: ATTRS,
+          attributes: true,
+          attributeFilter: ATTRS.concat(['value', 'src']),
         });
         observers.add(observer);
-        scan(root);
-        discoverFrames(doc);
+        scan(target);
+        discoverFrames(root);
       }
 
-      function discoverFrames(doc) {
-        if (disposed || !active || !prefs.enabled || !prefs.translateFrames || !doc) return;
+      // Backwards compatible name used by onMutations and start.
+      function attachDocument(doc) {
+        if (doc) attachTree(doc);
+      }
+
+      function discoverFrames(root) {
+        if (!prefs.translateFrames) return;
         let list;
-        try { list = doc.querySelectorAll('iframe, frame'); } catch { return; }
-        for (const frame of list) {
-          if (frame.parentElement && frame.parentElement.closest(skipSelector())) continue;
-          let target = null;
-          try { target = frame.contentDocument; } catch { target = null; }
-          if (target) attachDocument(target);
-          if (frames.has(frame)) continue;
-          frames.add(frame);
-          frame.addEventListener('load', () => {
-            let next = null;
-            try { next = frame.contentDocument; } catch { next = null; }
-            if (next) attachDocument(next);
-          });
-        }
+        try { list = root.querySelectorAll('iframe, frame'); } catch { return; }
+        for (const frame of list) attachFrame(frame);
       }
 
       function schedule() {
@@ -238,6 +323,97 @@ window.__ModuleLoader__.load({
           flushTimer = null;
           void flush();
         }, prefs.debounceMs);
+      }
+
+      function scheduleRetry() {
+        if (retryTimer || disposed) return;
+        let earliest = Infinity;
+        for (const at of retryAt.values()) earliest = Math.min(earliest, at);
+        if (!Number.isFinite(earliest)) return;
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          if (pendingTexts.size > 0 || pendingElements.size > 0 || pendingStrings.size > 0) schedule();
+          else scheduleRetry();
+        }, Math.max(50, earliest - Date.now()));
+      }
+
+      function deferKey(key) {
+        const count = (attempts.get(key) || 0) + 1;
+        attempts.set(key, count);
+        // Span roughly a minute so a host side rate limit block can clear.
+        const delays = [2000, 6000, 15000, 40000];
+        if (count > delays.length) {
+          attempts.delete(key);
+          retryAt.delete(key);
+          skipped.add(key);
+          return false;
+        }
+        retryAt.set(key, Date.now() + delays[count - 1]);
+        return true;
+      }
+
+      function canvasString(text, canvas) {
+        if (!active || disposed || !prefs.enabled || !prefs.translateCanvas) return text;
+        if (typeof text !== 'string' || !needsTranslation(text)) return text;
+        let verdict = canvasAllowedCache.get(canvas);
+        if (!verdict || verdict.protect !== prefs.protectCode) {
+          let allowed = true;
+          try {
+            if (canvas.closest('[data-auto-i18n-ui]')) allowed = false;
+            else if (canvas.closest(CANVAS_SKIP.join(','))) allowed = false;
+            else if (prefs.protectCode && canvas.closest(CODE_SKIP.join(','))) allowed = false;
+          } catch { allowed = false; }
+          verdict = { protect: prefs.protectCode, allowed };
+          canvasAllowedCache.set(canvas, verdict);
+        }
+        if (!verdict.allowed) return text;
+        const key = text.trim();
+        if (key === '') return text;
+        const hit = cached(key);
+        if (hit !== undefined && hit !== key) {
+          const lead = text.match(/^\s*/)[0];
+          const trail = text.match(/\s*$/)[0];
+          return lead + hit + trail;
+        }
+        if (!skipped.has(key)) pendingStrings.add(key);
+        schedule();
+        return text;
+      }
+
+      function patchCanvas(View) {
+        if (!View || !prefs.translateCanvas) return;
+        const protos = [];
+        try { if (View.CanvasRenderingContext2D) protos.push(View.CanvasRenderingContext2D.prototype); } catch {}
+        try {
+          if (View.OffscreenCanvasRenderingContext2D) protos.push(View.OffscreenCanvasRenderingContext2D.prototype);
+        } catch {}
+        for (const proto of protos) {
+          for (const name of ['fillText', 'strokeText']) {
+            const original = proto[name];
+            if (typeof original !== 'function' || original.__autoI18nPatched) continue;
+            const patched = function (text, ...rest) {
+              const canvas = this.canvas;
+              if (canvas) {
+                const next = canvasString(String(text), canvas);
+                if (next !== String(text)) return original.call(this, next, ...rest);
+              }
+              return original.call(this, text, ...rest);
+            };
+            patched.__autoI18nPatched = true;
+            try {
+              proto[name] = patched;
+              canvasPatches.push({ proto, name, original, patched });
+            } catch {}
+          }
+        }
+      }
+
+      function unpatchCanvas() {
+        for (const patch of canvasPatches.splice(0)) {
+          try {
+            if (patch.proto[patch.name] === patch.patched) patch.proto[patch.name] = patch.original;
+          } catch {}
+        }
       }
 
       function applyText(node, translated) {
@@ -251,7 +427,7 @@ window.__ModuleLoader__.load({
       }
 
       function applyAttr(element, name, translated) {
-        const current = element.getAttribute(name);
+        const current = attrValue(element, name);
         if (current === null) return;
         let record = attrRecords.get(element);
         if (!record) {
@@ -259,7 +435,14 @@ window.__ModuleLoader__.load({
           attrRecords.set(element, record);
         }
         record[name] = { source: current, translated };
-        element.setAttribute(name, translated);
+        if (name === 'value') element.value = translated;
+        else element.setAttribute(name, translated);
+      }
+
+      function restoreAttr(element, name, source) {
+        if (name === 'value') {
+          if (captionValue(element) !== null) element.value = source;
+        } else element.setAttribute(name, source);
       }
 
       async function flush() {
@@ -269,7 +452,10 @@ window.__ModuleLoader__.load({
         try { await flushOnce(); }
         finally {
           flushing = false;
-          if (pendingTexts.size > 0 || pendingElements.size > 0) schedule();
+          if (pendingTexts.size > 0 || pendingElements.size > 0 || pendingStrings.size > 0) {
+            // Deferred keys wait for their retry timer instead of spinning.
+            if (!retryTimer) schedule();
+          } else scheduleRetry();
         }
       }
 
@@ -278,8 +464,13 @@ window.__ModuleLoader__.load({
         pendingTexts.clear();
         const elements = [...pendingElements];
         pendingElements.clear();
+        const strings = [...pendingStrings];
+        pendingStrings.clear();
         const byKey = new Map();
         const contexts = new Map();
+        for (const key of strings) {
+          if (key !== '' && key.length <= 4000 && !byKey.has(key)) byKey.set(key, []);
+        }
         for (const node of texts) {
           if (!node.isConnected) { textRecords.delete(node); continue; }
           const value = node.nodeValue;
@@ -294,8 +485,8 @@ window.__ModuleLoader__.load({
         const attrJobs = [];
         for (const element of elements) {
           if (!element.isConnected || skippedNode(element)) continue;
-          for (const name of ATTRS) {
-            const value = element.getAttribute(name);
+          for (const name of attrNames(element)) {
+            const value = attrValue(element, name);
             if (value === null || !needsTranslation(value)) continue;
             const key = value.trim();
             if (key === '' || key.length > 4000) continue;
@@ -303,34 +494,72 @@ window.__ModuleLoader__.load({
             if (!byKey.has(key)) byKey.set(key, []);
           }
         }
+        const now = Date.now();
         const missing = [];
+        const deferred = [];
         for (const key of byKey.keys()) {
-          const hit = prefs.useCache ? memory.get(cacheKey(key)) : undefined;
+          const hit = cached(key);
           if (hit !== undefined && hit !== key) {
-            memory.set(cacheKey(key), hit);
-          } else if (!skipped.has(key)) {
+            attempts.delete(key);
+            retryAt.delete(key);
+          } else if (skipped.has(key)) {
+            continue;
+          } else if ((retryAt.get(key) || 0) > now) {
+            deferred.push(key);
+          } else {
             missing.push(key);
           }
         }
+        const requeue = (key) => {
+          for (const node of byKey.get(key) || []) pendingTexts.add(node);
+          for (const job of attrJobs) if (job.key === key) pendingElements.add(job.element);
+          if (strings.includes(key)) pendingStrings.add(key);
+        };
+        for (const key of deferred) requeue(key);
+        const failBatch = (batch) => {
+          let any = false;
+          for (const key of batch) {
+            if (deferKey(key)) {
+              requeue(key);
+              any = true;
+            }
+          }
+          return any;
+        };
         let learned = false;
+        const fresh = new Map();
+        let retryPending = deferred.length > 0;
         for (let index = 0; index < missing.length; index += prefs.batchSize) {
           const batch = missing.slice(index, index + prefs.batchSize);
           try {
-            const values = await requestTranslations(batch, batch.map((key) => contexts.get(key) || ''));
+            const { translations: values, untranslated } = await requestTranslations(
+              batch, batch.map((key) => contexts.get(key) || ''),
+            );
             batch.forEach((key, offset) => {
               const value = values[offset];
-              if (typeof value === 'string' && value !== '' && value !== key) {
+              if (untranslated.has(key)) {
+                if (deferKey(key)) {
+                  requeue(key);
+                  retryPending = true;
+                }
+              } else if (typeof value === 'string' && value !== '' && value !== key) {
+                fresh.set(key, value);
                 if (prefs.useCache) memory.set(cacheKey(key), value);
+                attempts.delete(key);
+                retryAt.delete(key);
                 learned = true;
               } else {
+                attempts.delete(key);
+                retryAt.delete(key);
                 skipped.add(key);
               }
             });
           } catch {
-            for (const key of batch) skipped.add(key);
+            if (failBatch(batch)) retryPending = true;
           }
         }
         if (learned) saveCacheSoon();
+        if (retryPending) scheduleRetry();
         if (skipped.size > 5000) skipped.clear();
         if (textRecords.size > 4000) {
           for (const node of textRecords.keys()) {
@@ -339,7 +568,7 @@ window.__ModuleLoader__.load({
         }
         if (disposed || !active || !prefs.enabled) return;
         for (const [key, nodes] of byKey) {
-          const translated = prefs.useCache ? memory.get(cacheKey(key)) : undefined;
+          const translated = fresh.get(key) ?? cached(key);
           if (translated === undefined || translated === key) continue;
           for (const node of nodes) {
             const value = node.nodeValue;
@@ -348,9 +577,9 @@ window.__ModuleLoader__.load({
           }
         }
         for (const job of attrJobs) {
-          const translated = prefs.useCache ? memory.get(cacheKey(job.key)) : undefined;
+          const translated = fresh.get(job.key) ?? cached(job.key);
           if (translated === undefined || translated === job.key) continue;
-          if (job.element.getAttribute(job.name)?.trim() !== job.key) continue;
+          if (attrValue(job.element, job.name)?.trim() !== job.key) continue;
           applyAttr(job.element, job.name, translated);
         }
       }
@@ -379,8 +608,13 @@ window.__ModuleLoader__.load({
             }
             touched = true;
           } else if (record.type === 'attributes' && record.attributeName !== null) {
-            queueElement(record.target);
-            touched = true;
+            const target = record.target;
+            if (record.attributeName === 'src' && target.matches && target.matches('iframe, frame')) {
+              attachFrame(target);
+            } else {
+              queueElement(target);
+              touched = true;
+            }
           }
         }
         for (const doc of frameDocs) discoverFrames(doc);
@@ -389,19 +623,13 @@ window.__ModuleLoader__.load({
 
       function start() {
         if (disposed || active) return;
-        if (!document.body) { setTimeout(start, 100); return; }
+        if (!document.documentElement) { setTimeout(start, 100); return; }
         active = true;
         attached = new WeakSet();
         if (prefs.enabled) { attachDocument(document); schedule(); }
       }
 
-      function stop() {
-        active = false;
-        if (flushTimer) clearTimeout(flushTimer);
-        flushTimer = null;
-        for (const observer of observers) observer.disconnect();
-        observers.clear();
-        attached = new WeakSet();
+      function restoreTranslated() {
         for (const [node, record] of textRecords) {
           if (node.isConnected && node.nodeValue === record.translated) node.nodeValue = record.source;
         }
@@ -410,24 +638,40 @@ window.__ModuleLoader__.load({
           if (!element.isConnected) continue;
           for (const name of Object.keys(record)) {
             const value = record[name];
-            if (element.getAttribute(name) === value.translated) element.setAttribute(name, value.source);
+            if (attrValue(element, name) === value.translated) restoreAttr(element, name, value.source);
           }
         }
         attrRecords.clear();
         pendingTexts.clear();
         pendingElements.clear();
+        pendingStrings.clear();
+      }
+
+      function stop() {
+        active = false;
+        if (flushTimer) clearTimeout(flushTimer);
+        flushTimer = null;
+        if (retryTimer) clearTimeout(retryTimer);
+        retryTimer = null;
+        for (const observer of observers) observer.disconnect();
+        observers.clear();
+        attached = new WeakSet();
+        restoreTranslated();
       }
 
       return {
         start,
         stop,
-        dispose() { stop(); disposed = true; },
+        dispose() { stop(); disposed = true; unpatchCanvas(); },
         refresh() {
           if (!prefs.enabled) { stop(); return; }
           if (!active) { start(); return; }
+          // Restore first so surfaces excluded by the new preferences revert,
+          // then rescan. Cached strings reapply synchronously during the scan.
           for (const observer of observers) observer.disconnect();
           observers.clear();
           attached = new WeakSet();
+          restoreTranslated();
           attachDocument(document);
           schedule();
         },
@@ -554,6 +798,8 @@ window.__ModuleLoader__.load({
         row('Local cache', 'Keeps translations on disk and in this browser.', toggle(state.useCache, (v) => update({ useCache: v }), 'Local cache')),
         row('Attributes', 'Translates titles, placeholders, aria labels, and alt text.', toggle(state.translateAttributes, (v) => update({ translateAttributes: v }), 'Attributes')),
         row('Frames', 'Translates same origin iframe documents.', toggle(state.translateFrames, (v) => update({ translateFrames: v }), 'Frames')),
+        row('SVG text', 'Translates text inside SVG icons, diagrams, and charts.', toggle(state.translateSvg, (v) => update({ translateSvg: v }), 'SVG text')),
+        row('Canvas text', 'Substitutes cached translations when canvas text is drawn. Off by default because canvas labels have fixed space.', toggle(state.translateCanvas, (v) => update({ translateCanvas: v }), 'Canvas text')),
         row('Translate Markdown', 'Translates prose in plugin detail documents and other Markdown views.', toggle(state.translateMarkdown, (v) => update({ translateMarkdown: v }), 'Translate Markdown')),
         row('Protect code and Markdown', 'Skips code fences, inline code, and editors.', toggle(state.protectCode, (v) => update({ protectCode: v }), 'Protect code and Markdown')),
       );

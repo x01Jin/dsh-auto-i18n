@@ -171,7 +171,7 @@ export function apply(ctx) {
     const mode = options.mode === 'gemini' ? 'gemini' : 'google';
     const quality = options.quality;
     const model = typeof options.geminiModel === 'string' && options.geminiModel !== ''
-      ? options.geminiModel : 'gemini-2.5-flash';
+      ? options.geminiModel : 'gemini-flash-lite-latest';
     const concurrency = clamp(options.concurrency, 1, 8, 4);
     const contextsByText = new Map();
     const supplied = Array.isArray(options.contexts) ? options.contexts : [];
@@ -180,13 +180,21 @@ export function apply(ctx) {
     });
     const unique = [...new Set(texts)];
     const results = new Map();
+    const untranslated = [];
     const missing = [];
     for (const text of unique) {
-      const hit = cache.get(cacheKey(text, { mode, quality, geminiModel: model }));
-      if (hit !== undefined) results.set(text, hit);
-      else missing.push({ text, context: contextsByText.get(text) });
+      const key = cacheKey(text, { mode, quality, geminiModel: model });
+      const hit = cache.get(key);
+      if (hit !== undefined) {
+        // Touch so frequently shown strings survive cache trimming.
+        cache.delete(key);
+        cache.set(key, hit);
+        results.set(text, hit);
+      } else missing.push({ text, context: contextsByText.get(text) });
     }
-    if (missing.length === 0) return { results, provider: mode === 'gemini' ? 'gemini-cache' : 'google-cache' };
+    if (missing.length === 0) {
+      return { results, untranslated, provider: mode === 'gemini' ? 'gemini-cache' : 'google-cache' };
+    }
     const queue = missing.slice();
     let usedGemini = false;
     const workers = Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
@@ -206,6 +214,10 @@ export function apply(ctx) {
           }
         }
         if (output === null || output === text) {
+          // Report failures separately so the client retries with backoff
+          // instead of treating a transient outage as untranslatable text.
+          if (output === null) untranslated.push(text);
+          else if (mode === 'gemini') untranslated.push(text);
           results.set(text, text);
           continue;
         }
@@ -216,7 +228,7 @@ export function apply(ctx) {
     });
     await Promise.all(workers);
     trimCache();
-    return { results, provider: usedGemini ? 'google+gemini' : 'google' };
+    return { results, untranslated, provider: usedGemini ? 'google+gemini' : 'google' };
   }
 
   async function handleTranslate(request) {
@@ -249,6 +261,7 @@ export function apply(ctx) {
     return json(200, {
       ok: true,
       provider: result.provider,
+      untranslated: result.untranslated ?? [],
       translations: texts.map((text) => result.results.get(text) ?? text),
     });
   }

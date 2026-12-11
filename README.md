@@ -1,6 +1,6 @@
 # dsh-auto-i18n
 
-Translates foreign interface text in DeepSeek Harness into English in the web UI. Plugin rows, plugin descriptions, Markdown detail documents, labels, menus, tooltips, and same origin iframe pages are covered.
+Translates foreign interface text in DeepSeek Harness into English in the web UI and in the Desktop app shell, which runs the same client. Plugin rows, plugin descriptions, Markdown detail documents, labels, menus, tooltips, the window title, SVG text, open shadow DOM content, and same origin iframe pages are covered.
 
 ## Install
 
@@ -14,7 +14,7 @@ Open Plugins and select Add plugin. The dialog accepts these specs:
 
 Open Settings, then Auto translate. The page contains every control for this plugin.
 
-Defaults on a fresh install: Enabled on, Engine Google, Quality Balanced, Gemini model `gemini-3.5-flash-lite`, Batch size 24, Concurrency 4, Debounce 140 ms, Local cache on, Attributes on, Frames on, Translate Markdown on, Protect code on.
+Defaults on a fresh install: Enabled on, Engine Google, Quality Balanced, Gemini model `gemini-flash-lite-latest`, Batch size 24, Concurrency 4, Debounce 140 ms, Local cache on, Attributes on, Frames on, Translate Markdown on, SVG text on, Canvas text off, Protect code on.
 
 Engine options:
 
@@ -27,11 +27,15 @@ Quality options:
 - Balanced uses the Google draft and asks Gemini to edit strings of 24 characters or more.
 - Max asks Gemini to review every string and costs the most.
 
-Other controls set batch size, concurrency, debounce, local cache, attributes, frames, Markdown translation, and code protection. Lower concurrency if the translation route returns rate limit errors.
+Other controls set batch size, concurrency, debounce, local cache, attributes, frames, Markdown translation, SVG text, canvas text, and code protection. Lower concurrency if the translation route returns rate limit errors.
+
+Canvas text is off by default. When turned on, cached translations are substituted as canvas text is drawn, and new strings are learned for later draws. Canvas labels have fixed space, so longer English text can overflow. Terminals, editors, and code views are always skipped.
 
 ## Behavior
 
-The client sends foreign text to a Host route in bounded batches. The Host translates through the DSH translator service, then applies a Gemini review when selected. Markdown prose in plugin detail documents is translated with its surrounding paragraph as context, so short fragments keep their meaning. Code fences, inline code, editors, conversation output, and native menus stay untouched.
+The client sends foreign text to a Host route in bounded batches. The Host translates through the DSH translator service, then applies a Gemini review when selected. Markdown prose in plugin detail documents is translated with its surrounding paragraph as context, so short fragments keep their meaning. Cached translations reapply in the same mutation turn when React rerenders a node, so the source text does not flash back. Failed batches retry with backoff instead of being marked untranslatable. Code fences, inline code, editors, conversation output, and native menus stay untouched.
+
+The client declares `platform: "web"` because the host loader only accepts that value for client plugins. The Desktop app loads the same client shell, so `web` is also the Desktop value. Changing it stops the client from loading.
 
 Translations are cached at `$DSH_HOME/auto-i18n-cache-v2.json` and in browser local storage. The switch restores original text when turned off.
 
@@ -41,11 +45,11 @@ Selected text is sent to Google's anonymous translate endpoint, and to Gemini on
 
 ## Limits
 
-Strings compiled into the app package, canvas text, SVG text, native menus, and cross origin iframes are outside this plugin's reach. React can overwrite a translation during a rerender; the observer reapplies it from cache.
+Strings compiled into the app package, the Electron main process menus, and cross origin iframes are outside this plugin's reach. Closed shadow roots cannot be observed. Canvas text is covered only when the Canvas text setting is on and a translation is already cached for that draw.
 
 ## Requirements
 
-- DeepSeek Harness 0.2.2-rc.5 or newer, web UI
+- DeepSeek Harness 0.2.2-rc.5 or newer, web UI or Desktop app
 - Node.js 24.9 or newer
 - Network access to the translation endpoints
 
