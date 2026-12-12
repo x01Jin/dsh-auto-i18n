@@ -52,11 +52,11 @@ jobs:
       - name: Verify published version
         run: |
           TAG_VERSION="${GITHUB_REF_NAME#v}"
-          for attempt in $(seq 1 12); do
+          for attempt in $(seq 1 30); do
             if npm view "@x01jin/dsh-auto-i18n@$TAG_VERSION" version; then
               exit 0
             fi
-            echo "Version $TAG_VERSION not visible yet (attempt $attempt/12), waiting 10s"
+            echo "Version $TAG_VERSION not visible yet (attempt $attempt/30), waiting 10s"
             sleep 10
           done
           echo "Version $TAG_VERSION did not become visible in time"
