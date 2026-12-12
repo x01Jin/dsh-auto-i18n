@@ -1,13 +1,24 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { apply } from '../index.js';
 
 function makeHarness(translator, options = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'auto-i18n-test-'));
+  const dir = options.dir || mkdtempSync(join(tmpdir(), 'auto-i18n-test-'));
   process.env.DSH_HOME = dir;
+  if (options.petHelper) {
+    process.env.DSH_PROFILE = 'desktop';
+    for (const pkg of ['dsh-pet', 'other-plugin']) {
+      const helperDir = join(dir, 'profiles', 'desktop', 'node_modules', pkg, 'runtime', 'electron-helper');
+      mkdirSync(helperDir, { recursive: true });
+      const indexPath = join(helperDir, 'index.html');
+      if (!existsSync(indexPath)) {
+        writeFileSync(indexPath, '<!doctype html><html><body><script src="./shared-core.js"></script></body></html>');
+      }
+    }
+  }
   const handlers = {};
   const cleanups = [];
   const ctx = {
@@ -138,6 +149,8 @@ test('client factory id matches the scoped package name', async () => {
   assert.ok(client.includes('attachTree(root)'));
   assert.ok(!client.includes("options.mode !== 'closed'"));
   assert.ok(client.includes("'measureText'"));
+  assert.ok(client.includes('nearViewport'));
+  assert.ok(client.includes('viewKeys'));
   assert.ok(client.includes('api/dsh-auto-i18n/cache/clear'));
 });
 
@@ -327,6 +340,29 @@ test('saved draft carries its context into a later AI refinement', async () => {
   const raw = JSON.parse(readFileSync(join(h.dir, 'auto-i18n-cache-v3.json'), 'utf8'));
   assert.ok(raw['保存'].c.includes('保存'));
   assert.ok(raw['保存'].c.length >= 60);
+});
+
+test('helper shim installs for every helper-template plugin and learns from the cache', async () => {
+  const { translator } = countingTranslator(() => 'Save');
+  const h1 = makeHarness(translator, { petHelper: true });
+  const dirs = ['dsh-pet', 'other-plugin'].map(
+    (pkg) => join(h1.dir, 'profiles', 'desktop', 'node_modules', pkg, 'runtime', 'electron-helper'),
+  );
+  for (const helperDir of dirs) {
+    const shim = readFileSync(join(helperDir, 'auto-i18n-shim.js'), 'utf8');
+    assert.ok(shim.includes('View balance'));
+    assert.ok(shim.includes('dsh-auto-i18n helper shim'));
+    const html = readFileSync(join(helperDir, 'index.html'), 'utf8');
+    assert.equal(html.split('auto-i18n-shim.js').length - 1, 1);
+    assert.ok(html.includes('./shared-core.js'));
+  }
+  await h1.post(['保存'], { mode: 'google', quality: 'balanced' });
+  await h1.flushCleanups();
+  const learned = readFileSync(join(dirs[1], 'auto-i18n-shim.js'), 'utf8');
+  assert.ok(learned.includes('"保存":"Save"'));
+  makeHarness(translator, { dir: h1.dir, petHelper: true });
+  const html2 = readFileSync(join(dirs[0], 'index.html'), 'utf8');
+  assert.equal(html2.split('auto-i18n-shim.js').length - 1, 1);
 });
 
 test('useCache false bypasses stored entries on every request', async () => {

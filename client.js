@@ -247,6 +247,20 @@ window.__ModuleLoader__.load({
         return false;
       }
 
+      // Viewport proximity for flush ordering. The margin prefetches text
+      // just outside the viewport so scrolling rarely waits on translation.
+      function nearViewport(element) {
+        try {
+          const view = (element.ownerDocument && element.ownerDocument.defaultView) || window;
+          const rect = element.getBoundingClientRect();
+          const margin = 600;
+          return rect.bottom >= -margin && rect.top <= view.innerHeight + margin
+            && rect.right >= -margin && rect.left <= view.innerWidth + margin;
+        } catch {
+          return false;
+        }
+      }
+
       function captionValue(element) {
         if (!element || element.localName !== 'input') return null;
         const type = (element.getAttribute('type') || '').toLowerCase();
@@ -699,8 +713,28 @@ window.__ModuleLoader__.load({
             }
           }
         };
-        await sendGroup(missing, false);
-        await sendGroup(refreshKeys, true);
+        // Visible text first: on a cold start the initial scan queues the
+        // whole page, and without ordering a menu opened right away would
+        // wait behind hundreds of offscreen strings. Everything still
+        // translates in the same flush; only the order changes.
+        const viewKeys = new Set();
+        for (const [key, nodes] of byKey) {
+          for (const node of nodes) {
+            const element = node.parentElement;
+            if (element && nearViewport(element)) { viewKeys.add(key); break; }
+          }
+        }
+        for (const job of attrJobs) {
+          if (!viewKeys.has(job.key) && job.element && nearViewport(job.element)) viewKeys.add(job.key);
+        }
+        const visibleFirst = (keys) => {
+          const visible = [];
+          const rest = [];
+          for (const key of keys) (viewKeys.has(key) ? visible : rest).push(key);
+          return visible.concat(rest);
+        };
+        await sendGroup(visibleFirst(missing), false);
+        await sendGroup(visibleFirst(refreshKeys), true);
         if (learned) saveCacheSoon();
         if (retryPending) scheduleRetry();
         if (skipped.size > 5000) skipped.clear();

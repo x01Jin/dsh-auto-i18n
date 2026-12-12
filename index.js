@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { mkdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -118,8 +118,197 @@ function splitLongText(text, max = SEGMENT_CHARS) {
   return chunks;
 }
 
+// Separate plugin helper windows are Electron windows loading local file
+// pages, so the DSH client graph never runs there and their menus stay
+// untranslated. Plugins built on the shared electron-helper template ship
+// fixed label tables, so the host discovers every installed package using
+// that template and installs a small static shim into its helper page: the
+// shim dictionary is generated from learned translations plus seed labels,
+// rewrites shared label tables, and keeps rendered text English through a
+// dictionary observer. No network calls are made from helper pages.
+// User-named content outside the dictionary stays as authored.
+const PET_SHIM_MARKER = 'auto-i18n-shim.js';
+const PET_SEED_DICT = {
+    '打开软件 / 网站': 'Open app / website',
+    '打开软件': 'Open app',
+    '打开 AI 设置': 'Open AI settings',
+    '打开网站': 'Open website',
+    '查看余额': 'View balance',
+    '查询天气': 'Check weather',
+    '待办事项': 'To-do list',
+    '碎碎念': 'Whispers',
+    '对话': 'Chat',
+    '配图': 'Pictures',
+    '睡觉 / 起来': 'Sleep / Wake up',
+    '睡觉': 'Sleep',
+    '起来': 'Wake up',
+    '动作': 'Actions',
+    '显示位置': 'Display position',
+    '仅网页': 'Web only',
+    '仅桌面': 'Desktop only',
+    '两者': 'Both',
+    '都不': 'Neither',
+    '重载配置': 'Reload config',
+    '回到初始位置': 'Back to start position',
+    '更多': 'More',
+    '余额档位': 'Balance tiers',
+    '工作状态': 'Work status',
+    '待机': 'Idle',
+    '转向': 'Turn',
+    '拖拽': 'Drag',
+    '点击回应': 'Click response',
+    '移动': 'Move',
+    '小动作': 'Small actions',
+    '玩耍': 'Play',
+    '吃什么': 'Food',
+    '时节': 'Seasons',
+    '文字': 'Text',
+    'dsh-pet 桌宠（桌面模式）': 'dsh-pet desktop pet (desktop mode)'
+};
+const PET_SHIM_BODY = String.raw`  function enFor(text) {
+    var t = String(text).trim();
+    if (Object.prototype.hasOwnProperty.call(DICT, t)) return DICT[t];
+    var m = /^([A-Za-z0-9+]+) 键$/.exec(t);
+    if (m) return m[1] + ' key';
+    return null;
+  }
+  function fixTables(table) {
+    if (!table || typeof table !== 'object') return;
+    for (var k in table) {
+      var v = table[k];
+      if (typeof v === 'string' && Object.prototype.hasOwnProperty.call(DICT, v)) table[k] = DICT[v];
+    }
+  }
+  try {
+    var S = window.PetShared;
+    if (S) {
+      fixTables(S);
+      for (var k in S) fixTables(S[k]);
+    }
+  } catch (e) {}
+  try {
+    if (Object.prototype.hasOwnProperty.call(DICT, document.title.trim())) {
+      document.title = DICT[document.title.trim()];
+    }
+  } catch (e) {}
+  function fixNode(node) {
+    if (!node || node.nodeType !== 3 || node.nodeValue === null) return;
+    var raw = node.nodeValue;
+    var en = enFor(raw);
+    if (en === null) return;
+    var lead = raw.match(/^\s*/)[0];
+    var trail = raw.match(/\s*$/)[0];
+    var next = lead + en + trail;
+    if (next !== raw) node.nodeValue = next;
+  }
+  function fixTree(root) {
+    if (!root) return;
+    if (root.nodeType === 3) { fixNode(root); return; }
+    try {
+      var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      var n;
+      while ((n = walker.nextNode())) fixNode(n);
+    } catch (e) {}
+  }
+  try { fixTree(document.body); } catch (e) {}
+  try {
+    var obs = new MutationObserver(function (records) {
+      for (var i = 0; i < records.length; i++) {
+        var r = records[i];
+        if (r.type === 'characterData') fixNode(r.target);
+        else if (r.addedNodes) {
+          for (var j = 0; j < r.addedNodes.length; j++) fixTree(r.addedNodes[j]);
+        }
+      }
+    });
+    obs.observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+  } catch (e) {}
+`;
+
+function buildShimDict(cache) {
+  const dict = {};
+  for (const [text, entry] of [...cache.entries()].slice(-6000)) {
+    if (text.length > 48 || entry.t.length > 120 || text.includes('\n') || entry.t === text) continue;
+    dict[text] = entry.t;
+  }
+  return Object.assign(dict, PET_SEED_DICT);
+}
+
+function buildShimSource(dict) {
+  return '// dsh-auto-i18n helper shim v1: static labels for separate plugin helper windows.\n'
+    + '(function () {\n'
+    + "  'use strict';\n"
+    + '  var DICT = ' + JSON.stringify(dict) + ';\n'
+    + PET_SHIM_BODY
+    + '\n})();\n';
+}
+
+function discoverHelperDirs() {
+  const home = process.env.DSH_HOME || join(homedir(), '.dsh');
+  const profile = process.env.DSH_PROFILE || 'desktop';
+  const base = join(home, 'profiles', profile, 'node_modules');
+  const dirs = [];
+  const consider = (pkgDir) => {
+    const dir = join(pkgDir, 'runtime', 'electron-helper');
+    if (existsSync(join(dir, 'index.html'))) dirs.push(dir);
+  };
+  try {
+    for (const name of readdirSync(base)) {
+      if (name.startsWith('@')) {
+        try {
+          for (const sub of readdirSync(join(base, name))) consider(join(base, name, sub));
+        } catch {}
+      } else {
+        consider(join(base, name));
+      }
+    }
+  } catch {}
+  return dirs;
+}
+
+function writeHelperShim(dir, source) {
+  const shimPath = join(dir, PET_SHIM_MARKER);
+  let current = null;
+  try { current = readFileSync(shimPath, 'utf8'); } catch {}
+  if (current === source) return;
+  // Write through a temp file and rename: replacing the directory entry
+  // breaks any hardlink into a package store instead of editing shared
+  // store content in place.
+  const tmp = shimPath + '.tmp-' + process.pid;
+  writeFileSync(tmp, source, 'utf8');
+  renameSync(tmp, shimPath);
+}
+
+function installHelperTag(dir) {
+  const indexPath = join(dir, 'index.html');
+  const html = readFileSync(indexPath, 'utf8');
+  if (html.includes(PET_SHIM_MARKER)) return;
+  const tag = '<script src="./' + PET_SHIM_MARKER + '"></script>';
+  const at = html.lastIndexOf('</body>');
+  const next = at >= 0 ? html.slice(0, at) + tag + '\n  ' + html.slice(at) : html + tag;
+  const tmpIndex = indexPath + '.tmp-' + process.pid;
+  writeFileSync(tmpIndex, next, 'utf8');
+  renameSync(tmpIndex, indexPath);
+}
+
 export function apply(ctx) {
   const cache = new Map();
+  const helperDirs = discoverHelperDirs();
+  function refreshHelperShims() {
+    if (helperDirs.length === 0) return;
+    try {
+      const source = buildShimSource(buildShimDict(cache));
+      for (const dir of helperDirs) writeHelperShim(dir, source);
+    } catch (error) {
+      ctx.logger?.warn?.('[auto-i18n] helper shim refresh failed: ' + error);
+    }
+  }
+  try {
+    for (const dir of helperDirs) installHelperTag(dir);
+    refreshHelperShims();
+  } catch (error) {
+    ctx.logger?.warn?.('[auto-i18n] helper shim install failed: ' + error);
+  }
   const reviewCooldown = new Map();
   let loaded = false;
   let dirty = false;
@@ -212,6 +401,7 @@ export function apply(ctx) {
         legacyPending = false;
         try { await unlink(cacheFile(2)); } catch {}
       }
+      refreshHelperShims();
     } catch (error) {
       dirty = true;
       ctx.logger?.warn?.('[auto-i18n] cache write failed: ' + error);
