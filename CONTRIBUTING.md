@@ -50,13 +50,23 @@ steps that reproduce the problem.
 To report a security vulnerability, follow [SECURITY.md](SECURITY.md) instead
 of opening a public issue.
 
+## Branch protection
+
+The `main` branch is protected by the `main-protection` repository ruleset.
+Changes land through pull requests only: direct pushes, force pushes, and
+deletion are blocked, history stays linear, and the CI `test` check must pass
+on an up to date branch before merge. This repository has a single
+maintainer, so pull requests require no approval count. Open the pull
+request, let CI pass, then merge by squash.
+
 ## Release process
 
 Releases are tag driven:
 
-1. Bump `version` in `package.json` and commit.
-2. Tag the commit `v<version>` so the tag matches `package.json` exactly, then
-   push the tag.
+1. Bump `version` in `package.json`, commit on a branch, and merge the pull
+   request into `main`.
+2. Tag the resulting `main` commit `v<version>` so the tag matches
+   `package.json` exactly, then push the tag.
 
 Pushing the tag runs the Publish to npm workflow: it verifies the tag matches
 the version, runs `npm test`, publishes to npm with Trusted Publishing
