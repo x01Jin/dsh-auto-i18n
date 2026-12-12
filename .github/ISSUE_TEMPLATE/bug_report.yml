@@ -1,0 +1,70 @@
+name: Bug report
+description: Report a problem with dsh-auto-i18n
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. If this is a security vulnerability, do not open
+        an issue here. Follow SECURITY.md and report privately instead.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What went wrong, in one or two sentences.
+      placeholder: e.g. Plugin descriptions stay in Chinese after enabling translation
+    validations:
+      required: true
+  - type: input
+    id: plugin-version
+    attributes:
+      label: Plugin version
+      description: The dsh-auto-i18n version you have installed.
+      placeholder: e.g. 0.2.9
+    validations:
+      required: true
+  - type: input
+    id: dsh-version
+    attributes:
+      label: DeepSeek Harness version
+      placeholder: e.g. 0.2.2-rc.5
+    validations:
+      required: true
+  - type: dropdown
+    id: install-method
+    attributes:
+      label: Install method
+      options:
+        - npm (@x01jin/dsh-auto-i18n)
+        - GitHub (github:x01Jin/dsh-auto-i18n)
+        - Local directory (development)
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional context
+      description: Screenshots, console output, or anything else that helps. Remove any API keys or secrets before pasting.

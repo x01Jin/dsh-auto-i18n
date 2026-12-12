@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security policy
+    url: https://github.com/x01Jin/dsh-auto-i18n/blob/main/SECURITY.md
+    about: Report vulnerabilities privately instead of opening a public issue.
+  - name: Contributing guide
+    url: https://github.com/x01Jin/dsh-auto-i18n/blob/main/CONTRIBUTING.md
+    about: Development setup, checks, and the release process.

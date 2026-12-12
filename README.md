@@ -1,5 +1,9 @@
 # dsh-auto-i18n
 
+[![npm version](https://img.shields.io/npm/v/@x01jin%2Fdsh-auto-i18n)](https://www.npmjs.com/package/@x01jin/dsh-auto-i18n)
+[![Publish to npm](https://img.shields.io/github/actions/workflow/status/x01Jin/dsh-auto-i18n/publish.yml?label=publish)](https://github.com/x01Jin/dsh-auto-i18n/actions/workflows/publish.yml)
+[![License: MIT](https://img.shields.io/github/license/x01Jin/dsh-auto-i18n)](LICENSE)
+
 Translates foreign interface text in DeepSeek Harness into English in the web UI and in the Desktop app shell, which runs the same client. Plugin rows, plugin descriptions, Markdown detail documents, labels, menus, tooltips, the window title, SVG text, open shadow DOM content, and same origin iframe pages are covered.
 
 ## Install
