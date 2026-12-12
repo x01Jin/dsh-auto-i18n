@@ -141,6 +141,7 @@ export function apply(ctx) {
       signal,
     });
     if (!response.ok) {
+      ctx.logger?.warn?.('[auto-i18n] gemini ' + response.status + ' model ' + model);
       await response.body?.cancel();
       return null;
     }
@@ -206,7 +207,12 @@ export function apply(ctx) {
         if (mode === 'gemini') {
           const review = output !== null && (quality === 'fast' || needsReview(text, quality));
           if (review || output === null) {
-            const refined = await geminiTranslate(text, output, model, AbortSignal.timeout(GEMINI_TIMEOUT_MS), item.context);
+            let refined = null;
+            try {
+              refined = await geminiTranslate(text, output, model, AbortSignal.timeout(GEMINI_TIMEOUT_MS), item.context);
+            } catch (error) {
+              ctx.logger?.warn?.('[auto-i18n] gemini request failed model ' + model + ': ' + error);
+            }
             if (refined !== null) {
               output = refined;
               usedGemini = true;

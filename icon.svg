@@ -1,5 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <rect x="2" y="2" width="60" height="60" rx="14" fill="#1f6feb"/>
-  <path d="M18 20h14v5h-5.2c-.6 4.2-2.3 7.6-5 10.3 2 1.6 4.4 2.8 7.2 3.6l-2 4.6c-3.5-1-6.6-2.7-9.1-4.9-2.4 2.2-5.4 3.9-8.9 4.9L7 39c3-.8 5.5-2.1 7.5-3.8-2.5-2.6-4.2-5.8-4.9-9.7h5.2c.6 2.8 1.8 5.1 3.6 7 1.8-1.9 3-4.3 3.5-7.3H6v-5h12v-4h5v4z" fill="#fff"/>
-  <path d="M38 34h5.5l7.5 22h-5.4l-1.4-4.6h-8.4L34.4 56H29l9-22zm-.6 12.9h5.6l-2.8-9.2-2.8 9.2z" fill="#fff"/>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#1d4ed8"/>
+  <rect x="7" y="11" width="30" height="23" rx="7" fill="#ffffff"/>
+  <path d="M13 32.5 L13 43 L24 33 Z" fill="#ffffff"/>
+  <path d="M14.5 28.5 L22 18.5 L29.5 28.5 M17 24.5 H27" fill="none" stroke="#1d4ed8" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="27" y="29" width="30" height="23" rx="7" fill="#ffffff"/>
+  <path d="M45 50.5 L45 60 L35 51 Z" fill="#ffffff"/>
+  <path d="M42 34.5 V47 M34.5 40.5 H49.5 M42 40.5 L36.5 47 M42 40.5 L47.5 47" fill="none" stroke="#1d4ed8" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M42 32.8 h.1" fill="none" stroke="#1d4ed8" stroke-width="4" stroke-linecap="round"/>
 </svg>

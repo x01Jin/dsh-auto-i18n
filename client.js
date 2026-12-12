@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: 'dsh-auto-i18n',
+  id: '@x01jin/dsh-auto-i18n',
   factory(require) {
     const React = require('react');
     const h = React.createElement;
@@ -805,6 +805,25 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function NavIcon(props) {
+      const size = props && typeof props.size === 'number' ? props.size : 16;
+      const stroke = {
+        fill: 'none', stroke: 'currentColor', strokeWidth: 4.5,
+        strokeLinecap: 'round', strokeLinejoin: 'round',
+      };
+      return h('svg', {
+        viewBox: '0 0 64 64', width: size, height: size, 'aria-hidden': true,
+        style: { display: 'block' },
+      },
+        h('rect', { x: 6, y: 10, width: 31, height: 23, rx: 7, ...stroke }),
+        h('path', { d: 'M14 33 L14 44 L25 33', ...stroke }),
+        h('path', { d: 'M14.5 28 L21.5 18.5 L28.5 28 M17.2 24 H25.8', ...stroke }),
+        h('rect', { x: 27, y: 29, width: 31, height: 23, rx: 7, ...stroke }),
+        h('path', { d: 'M46 52 L46 61 L36 52', ...stroke }),
+        h('path', { d: 'M42.5 34.5 V47 M35 40.5 H50 M42.5 40.5 L37 47 M42.5 40.5 L48 47 M42.5 32.5 h.1', ...stroke }),
+      );
+    }
+
     return {
       name: 'auto-i18n',
       inject: ['slots', 'remote', 'remote.credentials'],
@@ -823,6 +842,10 @@ window.__ModuleLoader__.load({
           order: 25,
           label: 'Auto translate',
         }, Section));
+        ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+          name: 'settings.section.icon',
+          id: 'auto-translate',
+        }, NavIcon));
       },
     };
   },
