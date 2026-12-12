@@ -1,6 +1,6 @@
 {
   "name": "@x01jin/dsh-auto-i18n",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "Translates foreign interface text in DeepSeek Harness into English, with an optional Gemini quality pass and a dedicated settings page.",
   "author": "x01Jin",
   "license": "MIT",
