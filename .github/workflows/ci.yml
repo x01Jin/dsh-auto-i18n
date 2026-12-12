@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+
+      - name: Run tests
+        run: npm test
+
+      - name: Validate JSON files
+        run: node --input-type=commonjs -e "const fs=require('fs');['package.json','locale/en.json','locale/zh.json'].forEach(f=>JSON.parse(fs.readFileSync(f,'utf8')));console.log('JSON files valid')"
