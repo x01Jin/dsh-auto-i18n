@@ -1,9 +1,12 @@
 {
-  "name": "dsh-auto-i18n",
+  "name": "@x01jin/dsh-auto-i18n",
   "version": "0.2.4",
   "description": "Translates foreign interface text in DeepSeek Harness into English, with an optional Gemini quality pass and a dedicated settings page.",
   "author": "x01Jin",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/x01Jin/dsh-auto-i18n.git"
@@ -25,6 +28,7 @@
   ],
   "type": "module",
   "main": "index.js",
+  "icon": "icon.svg",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -40,8 +44,20 @@
     "README.md",
     "LICENSE"
   ],
+  "scripts": {
+    "test": "node --test test/index.test.mjs"
+  },
   "engines": {
-    "node": ">=24.9.0"
+    "node": ">=24.9.0",
+    "dsh": ">=0.2.2-rc.5 <0.4.0-0"
+  },
+  "peerDependencies": {
+    "react": "^18.2.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
   },
   "dsh": {
     "bundle": {
@@ -50,6 +66,9 @@
     "client": {
       "platform": "web",
       "immediately": true
+    },
+    "engines": {
+      "dsh": ">=0.2.2-rc.5 <0.4.0-0"
     },
     "compatibility": {
       "dshReleases": {
