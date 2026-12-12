@@ -2,4 +2,4 @@
     - id: translator
       name: '@deepseek-ai/dsh-experimental-translator'
     - id: auto-i18n
-      name: dsh-auto-i18n
+      name: '@x01jin/dsh-auto-i18n'
