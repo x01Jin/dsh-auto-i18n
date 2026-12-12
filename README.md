@@ -6,9 +6,12 @@ Translates foreign interface text in DeepSeek Harness into English in the web UI
 
 Open Plugins and select Add plugin. The dialog accepts these specs:
 
+- npm package: `@x01jin/dsh-auto-i18n` (registry installs receive update checks)
 - GitHub shorthand: `github:x01Jin/dsh-auto-i18n`
 - GitHub URL: `https://github.com/x01Jin/dsh-auto-i18n`, optionally pinned to a commit with `#<40 character sha>`
 - absolute local directory: `C:\Users\Alexander\Documents\dev\dsh-auto-i18n`
+
+The plugin is published to npm under the scoped name `@x01jin/dsh-auto-i18n`. The unscoped name `dsh-auto-i18n` on npm is a different plugin.
 
 ## Configure
 
@@ -49,7 +52,7 @@ Strings compiled into the app package, the Electron main process menus, and cros
 
 ## Requirements
 
-- DeepSeek Harness 0.2.2-rc.5 or newer, web UI or Desktop app
+- DeepSeek Harness 0.2.2-rc.5 or newer (below 0.4.0), web UI or Desktop app
 - Node.js 24.9 or newer
 - Network access to the translation endpoints
 
@@ -59,17 +62,29 @@ Strings compiled into the app package, the Electron main process menus, and cros
 - `client.js`: DOM engine, settings section, browser cache, credential UI
 - `cordis.patch.yml`: translator service row and plugin row
 - `locale/`: bundle title and description
+- `test/index.test.mjs`: Host route tests, run with `npm test`
+- `.github/workflows/publish.yml`: tag driven npm publish and GitHub Release workflow
 
 ## Development
 
-Check syntax before installing:
+Check syntax and run tests before installing:
 
 ```sh
 node --check index.js
 node --check client.js
+npm test
 ```
 
 Install the directory as a bundle. Client changes need a page reload. Host changes need a reinstall or an app restart.
+
+## Release
+
+Releases are tag driven:
+
+1. Bump `version` in `package.json` and commit.
+2. Tag the commit `v<version>` so the tag matches `package.json` exactly, then push the tag.
+
+Pushing the tag runs the Publish to npm workflow: it verifies the tag matches the version, runs `npm test`, publishes to npm with Trusted Publishing (no stored token, provenance signed automatically), waits for the version to become visible on the registry, and creates the GitHub Release. Tags with a prerelease suffix publish to the `next` dist-tag instead of `latest`.
 
 ## License
 
