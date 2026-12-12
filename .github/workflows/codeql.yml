@@ -28,7 +28,7 @@ jobs:
           - language: javascript-typescript
             build-mode: none
           - language: actions
-            build-mode: manual
+            build-mode: none
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
