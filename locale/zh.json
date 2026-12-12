@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "自动翻译",
-    "description": "将 DeepSeek Harness 界面中的外文文本翻译为英文，包括插件描述、Markdown 详情文档、标签和菜单。在设置中的自动翻译页面进行配置。"
+    "description": "将 DeepSeek Harness 界面中的外文文本翻译为英文，包括插件描述、Markdown 详情文档、标签和菜单。可选 Gemini 质量优化与分层缓存。在设置中的自动翻译页面进行配置。"
   }
 }

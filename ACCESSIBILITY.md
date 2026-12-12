@@ -1,32 +1,35 @@
 # Accessibility
 
 dsh-auto-i18n exists to make DeepSeek Harness readable in English when parts
-of the interface or installed plugins ship in another language. This file
-states what the plugin covers, where its limits are, and how to report
-barriers.
+of the interface or installed plugins ship in another language. Coverage and
+limits are stated once in the README Behavior and Limits sections; this file
+records only the accessibility-specific facts.
 
-## What is covered
+## What helps
 
-- Interface text in the web UI and the Desktop app shell, including plugin
-  rows, plugin descriptions, Markdown detail documents, labels, menus,
-  tooltips, the window title, and SVG text
-- Text inside open shadow DOM trees and same-origin iframe pages
-- Optional canvas text substitution when the Canvas text setting is on and a
-  translation is already cached for that draw
-- The plugin settings page in Settings, with every control operable through
-  the standard DSH settings UI
+- Translated attributes include `aria-label`, `aria-description`, and `alt`,
+  so assistive names follow the visible text language. The window title is
+  translated as well.
+- The plugin settings page uses the standard DSH settings controls, and the
+  engine skips its own settings page, so those controls and labels stay
+  completely stable while translation is on.
+- Turning translation off restores the original text exactly, putting the
+  interface back to its authored state.
 
 ## Known limitations
 
-- Strings compiled into the app package, the Electron main process menus, and
-  cross-origin iframes are outside this plugin's reach.
-- Closed shadow roots cannot be observed.
-- Canvas text is covered only with the Canvas text setting on and a cached
-  translation for that draw. Canvas labels have fixed space, so longer
-  English text can overflow.
-- Terminals, editors, and code views are always skipped by design, so code
-  content stays exactly as authored.
-- The switch that turns translation off restores original text.
+The full list is in the README Limits section. The ones that matter most for
+accessibility are:
+
+- Shadow roots created before the client loads or by the HTML parser,
+  cross-origin frame contents, main-process strings, and native menus stay
+  untranslated, including for assistive tools that could otherwise read them.
+  Native menus follow the desktop language setting instead.
+- Canvas text (when enabled) can overflow fixed label space with longer
+  English text, and text already drawn on a canvas is not retroactively
+  translated.
+- Code, terminals, and editors are skipped by design while Protect code is
+  on, so code content stays exactly as authored.
 
 ## Reporting barriers
 

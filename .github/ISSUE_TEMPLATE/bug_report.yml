@@ -20,15 +20,15 @@ body:
     id: plugin-version
     attributes:
       label: Plugin version
-      description: The dsh-auto-i18n version you have installed.
-      placeholder: e.g. 0.2.9
+      description: The dsh-auto-i18n version you have installed, shown next to Auto translate in Plugins.
+      placeholder: e.g. the version number beside the plugin name
     validations:
       required: true
   - type: input
     id: dsh-version
     attributes:
       label: DeepSeek Harness version
-      placeholder: e.g. 0.2.2-rc.5
+      placeholder: e.g. your installed DeepSeek Harness release version
     validations:
       required: true
   - type: dropdown
@@ -41,6 +41,12 @@ body:
         - Local directory (development)
     validations:
       required: true
+  - type: input
+    id: translation-settings
+    attributes:
+      label: Translation settings
+      description: Engine, Quality, and toggles from Settings, then Auto translate. Never paste your Gemini API key.
+      placeholder: e.g. Google, Balanced, cache on, attributes on, frames on
   - type: textarea
     id: steps
     attributes:

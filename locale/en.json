@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Auto translate",
-    "description": "Translates foreign interface text in DeepSeek Harness into English, including plugin descriptions, Markdown detail documents, labels, and menus. Configure it in Settings, Auto translate."
+    "description": "Translates foreign interface text in DeepSeek Harness into English, including plugin descriptions, Markdown detail documents, labels, and menus. Optional Gemini quality pass with tiered cache. Configure it in Settings, Auto translate."
   }
 }

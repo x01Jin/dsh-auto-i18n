@@ -5,7 +5,10 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
 
     const PREFS_KEY = 'dsh-auto-i18n.prefs.v2';
-    const CACHE_KEY = 'dsh-auto-i18n.cache.v2';
+    const CACHE_KEY = 'dsh-auto-i18n.cache.v3';
+    const LEGACY_CACHE_KEY = 'dsh-auto-i18n.cache.v2';
+    const TIER1_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+    const TIER2_TTL_MS = 90 * 24 * 60 * 60 * 1000;
     const ENABLED_KEY = 'dsh-auto-i18n.enabled';
     const KEY_REF = 'GEMINI_API_KEY';
     const ATTRS = ['placeholder', 'title', 'aria-label', 'aria-description', 'alt', 'label'];
@@ -83,8 +86,24 @@ window.__ModuleLoader__.load({
       return true;
     }
 
+    // One entry per source string. The stored tier says how good it is:
+    // 1 = machine draft, 2 = AI reviewed or direct. The host applies the
+    // same rules, so this mirror only decides what to queue locally.
     function cacheKey(text) {
-      return prefs.mode + ':' + prefs.quality + ':' + text;
+      return text;
+    }
+
+    function requiredTierFor(key, context) {
+      if (prefs.mode !== 'gemini') return 1;
+      if (prefs.quality === 'fast' || prefs.quality === 'max') return 2;
+      if (key.length >= 24) return 2;
+      return typeof context === 'string' && context !== key
+        && context.length >= Math.max(60, key.length * 3) ? 2 : 1;
+    }
+
+    function isStaleEntry(entry, now = Date.now()) {
+      if (!entry || !Number.isFinite(entry.at) || entry.at <= 0) return true;
+      return now - entry.at > (entry.q >= 2 ? TIER2_TTL_MS : TIER1_TTL_MS);
     }
 
     function blockContext(node) {
@@ -96,14 +115,56 @@ window.__ModuleLoader__.load({
     }
 
     const memory = new Map();
-    try {
-      const raw = JSON.parse(localStorage.getItem(CACHE_KEY) || '{}');
-      if (raw && typeof raw === 'object') {
-        for (const [key, value] of Object.entries(raw)) {
-          if (typeof value === 'string') memory.set(key, value);
+
+    function putEntry(key, value, tier, at, context) {
+      if (typeof value !== 'string' || value === '' || value === key) return false;
+      const q = tier >= 2 ? 2 : 1;
+      const when = Number.isFinite(at) && at > 0 ? at : 0;
+      const incoming = typeof context === 'string' && context !== '' ? context.slice(0, 600) : '';
+      const existing = memory.get(key);
+      if (existing && (existing.q > q || (existing.q === q && existing.at >= when))) {
+        if (!existing.c && incoming) {
+          existing.c = incoming;
+          return true;
         }
+        return false;
       }
-    } catch {}
+      memory.delete(key);
+      memory.set(key, { t: value, q, at: when, c: incoming || (existing && existing.c) || '' });
+      return true;
+    }
+
+    function loadCacheStore(rawKey, legacy) {
+      try {
+        const raw = JSON.parse(localStorage.getItem(rawKey) || '{}');
+        if (!raw || typeof raw !== 'object') return 0;
+        let count = 0;
+        for (const [key, value] of Object.entries(raw)) {
+          const before = memory.has(key);
+          if (legacy) {
+            const match = /^(google|gemini):(fast|balanced|max)(@[^:]*)?:([\s\S]*)$/.exec(key);
+            if (!match) continue;
+            const text = match[4];
+            const tier = match[1] === 'gemini'
+              && (match[2] === 'fast' || match[2] === 'max' || (match[2] === 'balanced' && text.length >= 24))
+              ? 2 : 1;
+            putEntry(text, value, tier, 0);
+            if (!before && memory.has(text)) count += 1;
+          } else if (typeof value === 'string') {
+            putEntry(key, value, 1, 0);
+            if (!before && memory.has(key)) count += 1;
+          } else if (value && typeof value === 'object') {
+            putEntry(key, value.t, value.q >= 2 ? 2 : 1, value.at, value.c);
+            if (!before && memory.has(key)) count += 1;
+          }
+        }
+        return count;
+      } catch {
+        return 0;
+      }
+    }
+
+    if (loadCacheStore(CACHE_KEY, false) === 0) loadCacheStore(LEGACY_CACHE_KEY, true);
     let cacheTimer = null;
 
     function saveCacheSoon() {
@@ -111,19 +172,22 @@ window.__ModuleLoader__.load({
       cacheTimer = setTimeout(() => {
         cacheTimer = null;
         let entries = [...memory.entries()];
-        // Keep the newest half if storage refuses the full write.
-        while (entries.length > 500) {
+        // Always persist. On quota errors drop the oldest half and retry
+        // until the write fits or nothing remains.
+        while (entries.length > 0) {
           try {
-            localStorage.setItem(CACHE_KEY, JSON.stringify(Object.fromEntries(entries.slice(-12000))));
+            localStorage.setItem(CACHE_KEY, JSON.stringify(Object.fromEntries(entries)));
+            try { localStorage.removeItem(LEGACY_CACHE_KEY); } catch {}
             return;
           } catch {
-            entries = entries.slice(Math.floor(entries.length / 2));
+            entries = entries.slice(Math.ceil(entries.length / 2));
           }
         }
+        try { localStorage.removeItem(CACHE_KEY); } catch {}
       }, 700);
     }
 
-    async function requestTranslations(keys, contexts) {
+    async function requestTranslations(keys, contexts, opts = {}) {
       const url = new URL('api/dsh-auto-i18n/translate', document.baseURI).href;
       const response = await fetch(url, {
         method: 'POST',
@@ -136,6 +200,8 @@ window.__ModuleLoader__.load({
             quality: prefs.quality,
             geminiModel: prefs.geminiModel,
             concurrency: prefs.concurrency,
+            useCache: prefs.useCache,
+            refreshStale: opts.refreshStale === true,
           },
         }),
       });
@@ -147,7 +213,8 @@ window.__ModuleLoader__.load({
       const failed = new Set(Array.isArray(data.untranslated)
         ? data.untranslated.filter((value) => typeof value === 'string')
         : []);
-      return { translations: data.translations, untranslated: failed };
+      const tiers = Array.isArray(data.tiers) ? data.tiers : [];
+      return { translations: data.translations, untranslated: failed, tiers };
     }
 
     function createEngine(ctx) {
@@ -161,6 +228,7 @@ window.__ModuleLoader__.load({
       const retryAt = new Map();
       const canvasAllowedCache = new WeakMap();
       const canvasPatches = [];
+      const shadowPatches = [];
       let flushTimer = null;
       let retryTimer = null;
       let active = false;
@@ -193,11 +261,19 @@ window.__ModuleLoader__.load({
         return captionValue(element) !== null ? ATTRS.concat('value') : ATTRS;
       }
 
-      function cached(key) {
+      function entryOf(key) {
         if (!prefs.useCache) return undefined;
-        const hit = memory.get(cacheKey(key));
-        if (hit !== undefined && hit !== key) memory.set(cacheKey(key), hit);
-        return hit;
+        return memory.get(cacheKey(key));
+      }
+
+      function cached(key) {
+        const entry = entryOf(key);
+        if (!entry) return undefined;
+        // Delete first so the touch actually moves the entry to the newest
+        // position; Map.set alone keeps the original insertion order.
+        memory.delete(cacheKey(key));
+        memory.set(cacheKey(key), entry);
+        return entry.t;
       }
 
       function queueText(node) {
@@ -210,17 +286,25 @@ window.__ModuleLoader__.load({
         // Cached strings reapply in the same mutation turn, before the next
         // paint, so a rerender cannot flash the source text back.
         const key = value.trim();
-        const hit = key !== '' ? cached(key) : undefined;
-        if (hit !== undefined && hit !== key) {
-          applyText(node, hit);
-          return;
+        const entry = key !== '' ? entryOf(key) : undefined;
+        if (entry && entry.t && entry.t !== key) {
+          applyText(node, entry.t);
+          if (entry.q >= requiredTierFor(key, blockContext(node)) && !isStaleEntry(entry)) return;
+          // Lower tier or stale: the cached text shows now, and the flush
+          // below queues an upgrade that replaces it in place.
         }
         pendingTexts.add(node);
       }
 
       function queueElement(element) {
         if (!active || !prefs.enabled || !prefs.translateAttributes || !element.isConnected) return;
-        if (skippedNode(element)) return;
+        // An iframe element's own attributes (such as its title) live in
+        // this document even when the frame is cross-origin and its
+        // contents are unreachable, so judge skip rules by the parent chain.
+        const probe = element.localName === 'iframe' || element.localName === 'frame'
+          ? element.parentElement
+          : element;
+        if (!probe || skippedNode(probe)) return;
         let pending = false;
         for (const name of attrNames(element)) {
           const value = attrValue(element, name);
@@ -228,9 +312,11 @@ window.__ModuleLoader__.load({
           const record = attrRecords.get(element)?.[name];
           if (record !== undefined && value === record.translated) continue;
           const key = value.trim();
-          const hit = key !== '' ? cached(key) : undefined;
-          if (hit !== undefined && hit !== key) applyAttr(element, name, hit);
-          else pending = true;
+          const entry = key !== '' ? entryOf(key) : undefined;
+          if (entry && entry.t && entry.t !== key) {
+            applyAttr(element, name, entry.t);
+            if (entry.q < requiredTierFor(key, entry.c || '') || isStaleEntry(entry)) pending = true;
+          } else pending = true;
         }
         if (pending) pendingElements.add(element);
       }
@@ -286,7 +372,7 @@ window.__ModuleLoader__.load({
         attached.add(root);
         const doc = root.nodeType === 9 ? root : root.ownerDocument || root.host?.ownerDocument;
         const View = doc?.defaultView;
-        if (doc) patchCanvas(View);
+        if (doc) { patchCanvas(View); patchAttachShadow(View); }
         const Observer = View && View.MutationObserver ? View.MutationObserver : MutationObserver;
         const observer = new Observer(onMutations);
         const target = root.nodeType === 9 ? doc.documentElement || doc.body : root;
@@ -341,7 +427,7 @@ window.__ModuleLoader__.load({
         const count = (attempts.get(key) || 0) + 1;
         attempts.set(key, count);
         // Span roughly a minute so a host side rate limit block can clear.
-        const delays = [2000, 6000, 15000, 40000];
+        const delays = [2000, 6000, 15000, 40000, 90000, 180000];
         if (count > delays.length) {
           attempts.delete(key);
           retryAt.delete(key);
@@ -369,11 +455,15 @@ window.__ModuleLoader__.load({
         if (!verdict.allowed) return text;
         const key = text.trim();
         if (key === '') return text;
-        const hit = cached(key);
-        if (hit !== undefined && hit !== key) {
+        const entry = entryOf(key);
+        if (entry && entry.t && entry.t !== key) {
+          if ((entry.q < requiredTierFor(key, entry.c || '') || isStaleEntry(entry)) && !skipped.has(key)) {
+            pendingStrings.add(key);
+            schedule();
+          }
           const lead = text.match(/^\s*/)[0];
           const trail = text.match(/\s*$/)[0];
-          return lead + hit + trail;
+          return lead + entry.t + trail;
         }
         if (!skipped.has(key)) pendingStrings.add(key);
         schedule();
@@ -388,7 +478,7 @@ window.__ModuleLoader__.load({
           if (View.OffscreenCanvasRenderingContext2D) protos.push(View.OffscreenCanvasRenderingContext2D.prototype);
         } catch {}
         for (const proto of protos) {
-          for (const name of ['fillText', 'strokeText']) {
+          for (const name of ['fillText', 'strokeText', 'measureText']) {
             const original = proto[name];
             if (typeof original !== 'function' || original.__autoI18nPatched) continue;
             const patched = function (text, ...rest) {
@@ -405,6 +495,41 @@ window.__ModuleLoader__.load({
               canvasPatches.push({ proto, name, original, patched });
             } catch {}
           }
+        }
+      }
+
+      // Hook future open shadow roots at creation time. Roots that appear
+      // after a scan would otherwise wait for an unrelated mutation nearby.
+      function patchAttachShadow(View) {
+        if (!View || !View.Element) return;
+        try {
+          const proto = View.Element.prototype;
+          const original = proto.attachShadow;
+          if (typeof original !== 'function' || original.__autoI18nPatched) return;
+          const patched = function (options) {
+            const root = original.call(this, options);
+            // The creator always receives the root, even in closed mode, and
+            // it is the same object the page receives. Holding that reference
+            // lets us observe closed roots created from now on without
+            // changing the mode: element.shadowRoot stays null for closed
+            // roots, exactly as authored. Roots created before this patch
+            // and declarative parser-created roots remain unreachable.
+            try {
+              if (root) attachTree(root);
+            } catch {}
+            return root;
+          };
+          patched.__autoI18nPatched = true;
+          proto.attachShadow = patched;
+          shadowPatches.push({ proto, original, patched });
+        } catch {}
+      }
+
+      function unpatchShadow() {
+        for (const patch of shadowPatches.splice(0)) {
+          try {
+            if (patch.proto.attachShadow === patch.patched) patch.proto.attachShadow = patch.original;
+          } catch {}
         }
       }
 
@@ -469,14 +594,19 @@ window.__ModuleLoader__.load({
         const byKey = new Map();
         const contexts = new Map();
         for (const key of strings) {
-          if (key !== '' && key.length <= 4000 && !byKey.has(key)) byKey.set(key, []);
+          if (key !== '' && key.length <= 16000 && !byKey.has(key)) byKey.set(key, []);
         }
         for (const node of texts) {
           if (!node.isConnected) { textRecords.delete(node); continue; }
           const value = node.nodeValue;
-          if (value === null || !needsTranslation(value) || skippedNode(node)) continue;
-          const key = value.trim();
-          if (key === '' || key.length > 4000) continue;
+          if (value === null) continue;
+          // A node already showing a cached translation queues by its
+          // recorded source, so upgrades replace the old text in place.
+          const record = textRecords.get(node);
+          const raw = record && value === record.translated ? record.source : value;
+          if (!needsTranslation(raw) || skippedNode(node)) continue;
+          const key = raw.trim();
+          if (key === '' || key.length > 16000) continue;
           const list = byKey.get(key);
           if (list) list.push(node);
           else byKey.set(key, [node]);
@@ -496,16 +626,25 @@ window.__ModuleLoader__.load({
         }
         const now = Date.now();
         const missing = [];
+        const refreshKeys = [];
         const deferred = [];
         for (const key of byKey.keys()) {
-          const hit = cached(key);
-          if (hit !== undefined && hit !== key) {
+          const entry = entryOf(key);
+          const usable = Boolean(entry && entry.t && entry.t !== key);
+          const freshHit = usable
+            && entry.q >= requiredTierFor(key, contexts.get(key) || entry.c || '')
+            && !isStaleEntry(entry, now);
+          if (freshHit) {
             attempts.delete(key);
             retryAt.delete(key);
           } else if (skipped.has(key)) {
             continue;
           } else if ((retryAt.get(key) || 0) > now) {
             deferred.push(key);
+          } else if (usable) {
+            // Stored text exists but is lower tier or stale: keep showing
+            // it and ask the host to refresh or upgrade it.
+            refreshKeys.push(key);
           } else {
             missing.push(key);
           }
@@ -529,35 +668,39 @@ window.__ModuleLoader__.load({
         let learned = false;
         const fresh = new Map();
         let retryPending = deferred.length > 0;
-        for (let index = 0; index < missing.length; index += prefs.batchSize) {
-          const batch = missing.slice(index, index + prefs.batchSize);
-          try {
-            const { translations: values, untranslated } = await requestTranslations(
-              batch, batch.map((key) => contexts.get(key) || ''),
-            );
-            batch.forEach((key, offset) => {
-              const value = values[offset];
-              if (untranslated.has(key)) {
-                if (deferKey(key)) {
-                  requeue(key);
-                  retryPending = true;
+        const sendGroup = async (group, refreshStale) => {
+          for (let index = 0; index < group.length; index += prefs.batchSize) {
+            const batch = group.slice(index, index + prefs.batchSize);
+            try {
+              const { translations: values, untranslated, tiers: batchTiers } = await requestTranslations(
+                batch, batch.map((key) => contexts.get(key) || ''), { refreshStale },
+              );
+              batch.forEach((key, offset) => {
+                const value = values[offset];
+                if (untranslated.has(key)) {
+                  if (deferKey(key)) {
+                    requeue(key);
+                    retryPending = true;
+                  }
+                } else if (typeof value === 'string' && value !== '' && value !== key) {
+                  fresh.set(key, value);
+                  if (prefs.useCache) putEntry(key, value, batchTiers[offset] || 1, Date.now(), contexts.get(key) || '');
+                  attempts.delete(key);
+                  retryAt.delete(key);
+                  learned = true;
+                } else {
+                  attempts.delete(key);
+                  retryAt.delete(key);
+                  skipped.add(key);
                 }
-              } else if (typeof value === 'string' && value !== '' && value !== key) {
-                fresh.set(key, value);
-                if (prefs.useCache) memory.set(cacheKey(key), value);
-                attempts.delete(key);
-                retryAt.delete(key);
-                learned = true;
-              } else {
-                attempts.delete(key);
-                retryAt.delete(key);
-                skipped.add(key);
-              }
-            });
-          } catch {
-            if (failBatch(batch)) retryPending = true;
+              });
+            } catch {
+              if (failBatch(batch)) retryPending = true;
+            }
           }
-        }
+        };
+        await sendGroup(missing, false);
+        await sendGroup(refreshKeys, true);
         if (learned) saveCacheSoon();
         if (retryPending) scheduleRetry();
         if (skipped.size > 5000) skipped.clear();
@@ -572,14 +715,23 @@ window.__ModuleLoader__.load({
           if (translated === undefined || translated === key) continue;
           for (const node of nodes) {
             const value = node.nodeValue;
-            if (value === null || value.trim() !== key) continue;
+            if (value === null) continue;
+            const record = textRecords.get(node);
+            const raw = record && value === record.translated ? record.source : value;
+            if (raw.trim() !== key) continue;
+            if (record && value === record.translated && !fresh.has(key)) continue;
             applyText(node, translated);
           }
         }
         for (const job of attrJobs) {
           const translated = fresh.get(job.key) ?? cached(job.key);
           if (translated === undefined || translated === job.key) continue;
-          if (attrValue(job.element, job.name)?.trim() !== job.key) continue;
+          const current = attrValue(job.element, job.name);
+          if (current === null) continue;
+          const record = attrRecords.get(job.element)?.[job.name];
+          const raw = record && current === record.translated ? record.source : current;
+          if (raw.trim() !== job.key) continue;
+          if (record && current === record.translated && !fresh.has(job.key)) continue;
           applyAttr(job.element, job.name, translated);
         }
       }
@@ -662,10 +814,15 @@ window.__ModuleLoader__.load({
       return {
         start,
         stop,
-        dispose() { stop(); disposed = true; unpatchCanvas(); },
+        dispose() { stop(); disposed = true; unpatchCanvas(); unpatchShadow(); },
         refresh() {
           if (!prefs.enabled) { stop(); return; }
           if (!active) { start(); return; }
+          // A refresh is a new chance: strings skipped after retry
+          // exhaustion and deferred retries become eligible again.
+          attempts.clear();
+          retryAt.clear();
+          skipped.clear();
           // Restore first so surfaces excluded by the new preferences revert,
           // then rescan. Cached strings reapply synchronously during the scan.
           for (const observer of observers) observer.disconnect();
@@ -706,6 +863,21 @@ window.__ModuleLoader__.load({
           const response = await remote.credentials.unset(KEY_REF);
           return response.ok ? null : response.error?.message || 'Key was not removed';
         } catch (error) { return error?.message || 'Key was not removed'; }
+      },
+      async clearCache() {
+        memory.clear();
+        try { localStorage.removeItem(CACHE_KEY); } catch {}
+        try { localStorage.removeItem(LEGACY_CACHE_KEY); } catch {}
+        try {
+          const url = new URL('api/dsh-auto-i18n/cache/clear', document.baseURI).href;
+          const response = await fetch(url, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: '{}',
+          });
+          if (!response.ok) return 'Server cache clear failed (' + response.status + ')';
+          return null;
+        } catch (error) { return error?.message || 'Server cache clear failed'; }
       },
       remote: null,
     };
@@ -796,6 +968,11 @@ window.__ModuleLoader__.load({
         row('Concurrency', 'Parallel translation workers. Values above 4 can trigger rate limits.', input(String(state.concurrency), (v) => update({ concurrency: Number(v) }), 'number')),
         row('Debounce', 'Milliseconds to wait before translating new text.', input(String(state.debounceMs), (v) => update({ debounceMs: Number(v) }), 'number')),
         row('Local cache', 'Keeps translations on disk and in this browser.', toggle(state.useCache, (v) => update({ useCache: v }), 'Local cache')),
+        row('Clear cache', 'Deletes browser and disk translations. Seen text retranslates fresh with the current engine.', button('Clear cache', async () => {
+          const error = await api.clearCache();
+          setMessage(error || 'Cache cleared. Translating fresh.');
+          engine?.refresh();
+        }, false)),
         row('Attributes', 'Translates titles, placeholders, aria labels, and alt text.', toggle(state.translateAttributes, (v) => update({ translateAttributes: v }), 'Attributes')),
         row('Frames', 'Translates same origin iframe documents.', toggle(state.translateFrames, (v) => update({ translateFrames: v }), 'Frames')),
         row('SVG text', 'Translates text inside SVG icons, diagrams, and charts.', toggle(state.translateSvg, (v) => update({ translateSvg: v }), 'SVG text')),

@@ -37,9 +37,10 @@ to remain anonymous.
 
 ## Scope notes
 
-- The plugin sends selected interface text to Google's anonymous translate
-  endpoint, and to Gemini only when a user saves a Gemini API key and selects
-  a Gemini quality option. The key is stored in the DSH credential store and
-  is never echoed back or committed to this repository.
-- Translation results are cached on disk and in browser local storage. The
-  cache can be cleared from the plugin settings page.
+- The optional Gemini key is stored in the DSH credential store and is never
+  echoed back or committed to this repository. What text leaves the machine,
+  and to whom, is described in the README Privacy section.
+- Source strings and translations are cached on disk and in browser storage.
+  Clear them any time with the Clear cache button in Settings, Auto translate.
+- Only interface text selected by the engine is sent for translation. Code,
+  terminals, and editors are skipped while Protect code is on (the default).
