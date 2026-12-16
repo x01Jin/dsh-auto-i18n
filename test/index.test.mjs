@@ -151,6 +151,14 @@ test('client factory id matches the scoped package name', async () => {
   assert.ok(client.includes("'measureText'"));
   assert.ok(client.includes('nearViewport'));
   assert.ok(client.includes('viewKeys'));
+  assert.ok(client.includes('--dsw-alias-label-primary'));
+  assert.ok(client.includes('--dsw-alias-brand-primary'));
+  assert.ok(client.includes('--dsw-alias-bg-layer-2'));
+  const manifest = JSON.parse(read(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'));
+  assert.equal(manifest.engines.dsh, '^0.2.2-rc.5 || ^0.3.0-rc.2');
+  assert.equal(manifest.dsh.engines.dsh, '^0.2.2-rc.5 || ^0.3.0-rc.2');
+  assert.ok(manifest.peerDependencies.react.includes('^19.3.1'));
+  assert.equal(manifest.dsh.compatibility.dshReleases['0.3.0-rc.2'], 'compatible');
   assert.ok(client.includes('api/dsh-auto-i18n/cache/clear'));
 });
 

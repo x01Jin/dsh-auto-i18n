@@ -74,7 +74,7 @@ Some surfaces sit outside the web page entirely, and this plugin reaches only as
 
 ## Requirements
 
-- DeepSeek Harness 0.2.2-rc.5 or newer (below 0.4.0), web UI or Desktop app
+- DeepSeek Harness 0.2.2-rc.5 lineage or 0.3.0-rc.2 lineage (below 0.4.0), web UI or Desktop app; verified live on 0.2.2-rc.5 and 0.3.0-rc.2
 - Node.js 24.9 or newer
 - Network access to the translation endpoints
 
