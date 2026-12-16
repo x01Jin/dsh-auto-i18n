@@ -950,24 +950,24 @@ window.__ModuleLoader__.load({
       const select = (value, options, onChange) => h('select', {
         value,
         onChange: (event) => onChange(event.target.value),
-        style: { background: 'var(--dsw-alias-bg-layer-3)', color: 'var(--dsw-alias-text-primary)', border: '0.5px solid var(--dsw-alias-border-l2)', borderRadius: '6px', padding: '6px 8px', fontSize: '13px' },
+        style: { background: 'var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2))', color: 'var(--dsw-alias-text-primary, var(--dsw-alias-label-primary))', border: '0.5px solid var(--dsw-alias-border-l2)', borderRadius: '6px', padding: '6px 8px', fontSize: '13px' },
       }, options.map((option) => h('option', { key: option.value, value: option.value }, option.label)));
 
       const toggle = (value, onChange, labelText) => h('button', {
         type: 'button', role: 'switch', 'aria-checked': !!value, 'aria-label': labelText,
         onClick: () => onChange(!value),
-        style: { position: 'relative', width: '36px', height: '20px', flex: 'none', padding: 0, border: 'none', borderRadius: '999px', cursor: 'pointer', background: value ? 'var(--dsw-alias-button-primary-fill)' : 'var(--dsw-alias-bg-layer-3)', transition: 'background 150ms' },
+        style: { position: 'relative', width: '36px', height: '20px', flex: 'none', padding: 0, border: 'none', borderRadius: '999px', cursor: 'pointer', background: value ? 'var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary))' : 'var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2))', transition: 'background 150ms' },
       }, h('span', { style: { position: 'absolute', top: '2px', left: value ? '18px' : '2px', width: '16px', height: '16px', borderRadius: '50%', background: 'var(--dsw-alias-switch-thumb, #fff)', transition: 'left 150ms' } }));
 
       const input = (value, onChange, type, placeholder) => h('input', {
         type: type || 'text', value, placeholder: placeholder || '',
         onChange: (event) => onChange(event.target.value),
-        style: { width: '220px', background: 'var(--dsw-alias-bg-layer-3)', color: 'var(--dsw-alias-text-primary)', border: '0.5px solid var(--dsw-alias-border-l2)', borderRadius: '6px', padding: '6px 8px', fontSize: '13px' },
+        style: { width: '220px', background: 'var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2))', color: 'var(--dsw-alias-text-primary, var(--dsw-alias-label-primary))', border: '0.5px solid var(--dsw-alias-border-l2)', borderRadius: '6px', padding: '6px 8px', fontSize: '13px' },
       });
 
       const button = (labelText, onClick, disabled) => h('button', {
         type: 'button', onClick, disabled: !!disabled,
-        style: { background: 'var(--dsw-alias-bg-layer-3)', color: 'var(--dsw-alias-text-primary)', border: '0.5px solid var(--dsw-alias-border-l2)', borderRadius: '6px', padding: '6px 10px', fontSize: '13px', cursor: 'pointer', marginLeft: '8px' },
+        style: { background: 'var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2))', color: 'var(--dsw-alias-text-primary, var(--dsw-alias-label-primary))', border: '0.5px solid var(--dsw-alias-border-l2)', borderRadius: '6px', padding: '6px 10px', fontSize: '13px', cursor: 'pointer', marginLeft: '8px' },
       }, labelText);
 
       return h('section', { 'data-auto-i18n-ui': '', style: { maxWidth: '760px' } },
